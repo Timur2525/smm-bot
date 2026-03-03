@@ -1,0 +1,25 @@
+LLM
+LMM
+VLM
+RAG
+OpenAI
+Gemini
+Google
+Sonnet
+Anthropic
+Opus
+Microsoft
+DeepSeek
+Qwen
+yandex
+Sber
+NLP
+Machine learning
+ML
+DL
+AI
+агенты
+ИИ
+Машинное обучение
+яндекс
+сбер
