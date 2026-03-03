@@ -1,5 +1,7 @@
 .venv
 .env
+*.session
 .session
-.log
-.csv
+*.log
+*.csv
+*.txt
