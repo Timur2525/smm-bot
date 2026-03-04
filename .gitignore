@@ -2,7 +2,12 @@
 .env
 *.session
 .session
+*.session-journal
 *.log
 *.csv
 *.txt
+.vscode
 media/
+input/
+logs/
+data/
