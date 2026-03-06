@@ -6,6 +6,8 @@
 *.log
 *.csv
 *.txt
+*.json
+test.py
 .vscode
 media/
 input/

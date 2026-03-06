@@ -79,15 +79,15 @@ def generate_posts_with_llm(df, prompt_file='input/prompt.txt', topics_file='inp
             content = response['choices'][0]['message']['content'].strip()
 
             #print(content)
-            if content == 'FALSE':
-                return {
-                    "topics": "Пост не подходит",
-                    "summary": "Пост не подходит",
-                    "sources": "Пост не подходит",
-                    "var1": "Пост не подходит",
-                    "var2": "Пост не подходит",
-                    "var3": "Пост не подходит"
-                }
+            # if content == 'FALSE':
+            #     return {
+            #         "topics": "Пост не подходит",
+            #         "summary": "Пост не подходит",
+            #         "sources": "Пост не подходит",
+            #         "var1": "Пост не подходит",
+            #         "var2": "Пост не подходит",
+            #         "var3": "Пост не подходит"
+            #     }
             if content.startswith('```json'):
                 content = content[7:]
             if content.startswith('```'):
@@ -96,19 +96,13 @@ def generate_posts_with_llm(df, prompt_file='input/prompt.txt', topics_file='inp
                 content = content[:-3]
 
             data = json.loads(content.strip())
-            return {
-                "topics": data.get("topics", ""),
-                "summary": data.get("summary", ""),
-                "sources": data.get("sources", ""),
-                "var1": data.get("var1", ""),
-                "var2": data.get("var2", ""),
-                "var3": data.get("var3", "")
-            }
+            return data
 
         except Exception as e:
             logger.error(f"Ошибка при обработке поста: {e}")
             return {
                 "topics": "Ошибка генерации",
+                "flag": "FALSE",
                 "summary": "Ошибка генерации",
                 "sources": "Ошибка генерации",
                 "var1": "Ошибка генерации",
