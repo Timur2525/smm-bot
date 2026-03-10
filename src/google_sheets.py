@@ -18,6 +18,7 @@ def upload_csv_to_sheets(csv_file_path, spreadsheet_url, sheet_name="Лист1")
     df = pd.read_csv(csv_file_path)
 
     # 4. Преобразование DataFrame в формат "список списков" (list of lists)
+    df = df.fillna("")
     data_to_upload = [df.columns.values.tolist()] + df.values.tolist()
 
     worksheet.clear()

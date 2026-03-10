@@ -19,7 +19,8 @@ def main():
     #grouped_df = group_posts(df_posts)
     #print(grouped_df.head())
 
-    df_after_llm = generate_posts_with_llm(df_posts, save_backup_csv=True)
+    # df_after_llm = generate_posts_with_llm(df_posts, save_backup_csv=True)
+    df_after_llm = pd.read_csv('data/generated_posts.csv')
     print(df_after_llm.head())
 
     load_dotenv()
