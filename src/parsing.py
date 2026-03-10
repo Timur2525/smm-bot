@@ -50,7 +50,7 @@ def get_dialogs_dict(client):
     dialogs = client.get_dialogs()
     return {dialog.name: dialog.entity for dialog in dialogs}
 
-def parse_telegram_data(channels_csv="channels.csv", media_dir="media", log_file="logs/parsing.log", days_back=1, save_backup_csv=False):
+def parse_telegram_data(target_channels = None, channels_csv="channels.csv", media_dir="media", log_file="logs/parsing.log", days_back=1, save_backup_csv=False):
     """
     Собирает посты, качает медиа и возвращает pandas DataFrame.
     """
@@ -65,10 +65,11 @@ def parse_telegram_data(channels_csv="channels.csv", media_dir="media", log_file
     logger.info("=== Запуск модуля парсинга Telegram ===")
 
     # Загрузка каналов
-    target_channels = load_channels_from_csv(channels_csv, logger)
-    if not target_channels:
-        logger.error("Список каналов пуст. Возвращаем пустой DataFrame.")
-        return pd.DataFrame()
+    if target_channels == None: 
+        target_channels = load_channels_from_csv(channels_csv, logger)
+        if not target_channels:
+            logger.error("Список каналов пуст. Возвращаем пустой DataFrame.")
+            return pd.DataFrame()
 
     # Подключение к Telegram
     client = TelegramClient(phone, api_id, api_hash, system_lang_code="ru_RU")

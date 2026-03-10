@@ -29,12 +29,12 @@ def setup_llm_logger(log_file):
         
     return logger
 
-def generate_posts_with_llm(df, prompt_file='input/prompt.txt', topics_file='input/topics.txt', log_file='logs/generation.log', save_backup_csv=False):
+def generate_posts_with_llm(df, prompt, topics, log_file='logs/generation.log', save_backup_csv=False):
     """
     Принимает DataFrame с постами, отправляет их в LLM и возвращает 
     новый DataFrame с сгенерированными текстами.
     """
-    # 1. Настройка окружения и логгера
+
     load_dotenv()
     MODEL = os.getenv('MODEL')
     API_KEY = os.getenv('API_KEY')
@@ -43,22 +43,17 @@ def generate_posts_with_llm(df, prompt_file='input/prompt.txt', topics_file='inp
     logger = setup_llm_logger(log_file)
     logger.info("=== Запуск этапа генерации текстов через LLM ===")
 
-    # Проверка на пустоту
     if df.empty:
         logger.warning("Получен пустой DataFrame. Отправлять в LLM нечего.")
         return pd.DataFrame()
-
-    # 2. Загрузка промптов
     try:
-        with open(prompt_file, encoding='utf-8') as file:
-            prompt = file.read()
-        with open(topics_file, encoding='utf-8') as file:
-            topics = file.read()
+        if not prompt:
+            logger.error("Критическая ошибка: текст промпта пустой!")
+            return df
     except FileNotFoundError as e:
         logger.error(f"Критическая ошибка: не найден файл промпта или тем ({e})")
         return df
 
-    # 3. Внутренняя функция для обработки одного поста
     def analyze_post(post_text):
         if pd.isna(post_text) or not str(post_text).strip():
             return {"summary": "", "var1": "", "var2": "", "var3": ""}
@@ -110,18 +105,15 @@ def generate_posts_with_llm(df, prompt_file='input/prompt.txt', topics_file='inp
                 "var3": "Ошибка генерации"
             }
 
-    # 4. Применение функции ко всем текстам в DataFrame
     tqdm.pandas(desc="Генерация текстов")
     llm_results = df['Text'].progress_apply(analyze_post)
     
-    # 5. Сборка итогового DataFrame
     final_df = pd.DataFrame(llm_results.tolist())
 
     final_df = df.join(final_df)
 
     logger.info("Генерация текстов успешно завершена.")
 
-    # 6. Cохранение
     if save_backup_csv:
         output_filename = 'data/generated_posts.csv'
         final_df.to_csv(output_filename, index=False, encoding='utf-8')
