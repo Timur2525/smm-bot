@@ -3,14 +3,17 @@ import csv
 import datetime
 import logging
 import pandas as pd
+import time
 from telethon.sync import TelegramClient
 from dotenv import load_dotenv
+import requests
+from bs4 import BeautifulSoup
+import re
 
 def setup_logger(log_file):
     """Настраивает и возвращает логгер."""
     logger = logging.getLogger("telegram_parser")
-    
-    # Чтобы логгер не дублировал сообщения при повторных вызовах
+
     if not logger.handlers:
         logger.setLevel(logging.INFO)
         formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
@@ -50,7 +53,51 @@ def get_dialogs_dict(client):
     dialogs = client.get_dialogs()
     return {dialog.name: dialog.entity for dialog in dialogs}
 
-def parse_telegram_data(target_channels = None, channels_csv="channels.csv", media_dir="media", log_file="logs/parsing.log", days_back=1, save_backup_csv=False):
+def fetch_webpage_text(url):
+    """Загружает и парсит веб-страницу"""
+    logger = logging.getLogger("web_parser")
+    headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
+    try:
+        response = requests.get(url, headers=headers, timeout=10)
+        response.raise_for_status()
+        soup = BeautifulSoup(response.text, 'html.parser')
+        
+        for element in soup(['script', 'style', 'nav', 'footer', 'header']):
+            element.decompose()
+        
+        text = soup.get_text()
+        lines = (line.strip() for line in text.splitlines())
+        chunks = (phrase.strip() for line in lines for phrase in line.split("  "))
+        text = ' '.join(chunk for chunk in chunks if chunk)
+        
+        return text
+    except Exception as e:
+        logger.error(f"Ошибка при загрузке {url}: {e}")
+        return None
+
+def fetch_webpage_html(url):
+    """Загружает страницу и возвращает список из двух элементов: HTML код и текст"""
+    time.sleep(2)
+    if not url or not isinstance(url, str):
+        return None
+    if not url.startswith('http://') and not url.startswith('https://'):
+        url = 'https://' + url
+    headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
+    try:
+        response = requests.get(url, headers=headers, timeout=10)
+        response.raise_for_status()
+        soup = BeautifulSoup(response.text, 'html.parser')
+        html_content = soup.prettify()
+        for element in soup(["script", "style", "meta", "noscript", "header", "footer"]):
+            element.decompose()
+        text_content = soup.get_text(separator=' ', strip=True)
+        
+        return [html_content, text_content]
+    except Exception as e:
+        print(f"Ошибка при загрузке {url}: {e}")
+        return [None, None]
+
+def parse_telegram_data(target_channels = None, channels_csv="channels.csv", media_dir="media", log_file="logs/parsing.log", hours_back=4, save_backup_csv=False):
     """
     Собирает посты, качает медиа и возвращает pandas DataFrame.
     """
@@ -78,7 +125,7 @@ def parse_telegram_data(target_channels = None, channels_csv="channels.csv", med
     logger.info("Загрузка диалогов для поиска каналов без ссылок...")
     dialogs_by_name = get_dialogs_dict(client)
     
-    one_day_ago = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days_back)
+    time_limit = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours_back)
     all_messages_data = []
 
     # Основной цикл парсинга
@@ -104,13 +151,11 @@ def parse_telegram_data(target_channels = None, channels_csv="channels.csv", med
             count = 0
             
             # Перебор сообщений
-            for message in client.iter_messages(entity):
-                if message.date < one_day_ago:
-                    break
+            for message in client.iter_messages(entity, offset_date=time_limit, reverse=True):
                 
                 if message.text or message.media:
                     msg_link = f"https://t.me/c/{str(entity.id).replace('-100', '')}/{message.id}"
-                    media_path = ""
+                    media_path = "" 
                     
                     '''
                     if message.media:

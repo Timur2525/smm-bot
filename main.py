@@ -29,7 +29,7 @@ def main():
     df_posts = parse_telegram_data(
         target_channels=channels_list, 
         media_dir="media", 
-        days_back=1
+        hours_back=12
     )
     if df_posts.empty: 
         print("Остановка: Не удалось спарсить каналы.")

@@ -6,6 +6,8 @@ import pandas as pd
 from tqdm import tqdm
 import litellm
 from dotenv import load_dotenv
+from src.parsing import fetch_webpage_html
+from src.parsing import fetch_webpage_text
 
 def setup_llm_logger(log_file):
     """Настраивает логгер для модуля LLM."""
@@ -73,16 +75,6 @@ def generate_posts_with_llm(df, prompt, topics, log_file='logs/generation.log', 
             
             content = response['choices'][0]['message']['content'].strip()
 
-            #print(content)
-            # if content == 'FALSE':
-            #     return {
-            #         "topics": "Пост не подходит",
-            #         "summary": "Пост не подходит",
-            #         "sources": "Пост не подходит",
-            #         "var1": "Пост не подходит",
-            #         "var2": "Пост не подходит",
-            #         "var3": "Пост не подходит"
-            #     }
             if content.startswith('```json'):
                 content = content[7:]
             if content.startswith('```'):
@@ -91,7 +83,36 @@ def generate_posts_with_llm(df, prompt, topics, log_file='logs/generation.log', 
                 content = content[:-3]
 
             data = json.loads(content.strip())
-            return data
+
+            try:
+                sources_str = data.get('sources', '')
+                sources_list = sources_str.split(', ') if sources_str else []
+                
+                sources_text = []
+                sources_html = []
+
+                for link in sources_list:
+                    link = link.strip()
+                    if not link:
+                        continue
+                        
+                    sources_data = fetch_webpage_html(link)
+                    if sources_data[0] is not None and sources_data[1] is not None:
+                        sources_html.append(f"Содержимое ссылки {link} : {sources_data[0]}")
+                        sources_text.append(f"Содержимое ссылки {link} : {sources_data[1]}")
+                    else:
+                        logger.warning(f"Пропущена недоступная ссылка: {link}")
+
+                data['sources_text'] = "\n\n\n".join(sources_text)[:49999]
+                data['sources_html'] = "\n\n\n".join(sources_html)[:49999]
+                
+                return data
+
+            except Exception as inner_e:
+                logger.error(f"Ошибка при обработке источников: {inner_e}")
+                return data
+
+            
 
         except Exception as e:
             logger.error(f"Ошибка при обработке поста: {e}")
@@ -107,10 +128,7 @@ def generate_posts_with_llm(df, prompt, topics, log_file='logs/generation.log', 
 
     tqdm.pandas(desc="Генерация текстов")
     llm_results = df['Text'].progress_apply(analyze_post)
-    
-    final_df = pd.DataFrame(llm_results.tolist())
-
-    final_df = df.join(final_df)
+    final_df = df.join(pd.DataFrame(llm_results.tolist()))
 
     logger.info("Генерация текстов успешно завершена.")
 
