@@ -13,7 +13,7 @@ import re
 def setup_logger(log_file):
     """Настраивает и возвращает логгер."""
     logger = logging.getLogger("telegram_parser")
-
+    
     if not logger.handlers:
         logger.setLevel(logging.INFO)
         formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")

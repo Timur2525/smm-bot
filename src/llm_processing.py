@@ -3,6 +3,7 @@ import json
 import time
 import logging
 import pandas as pd
+from pandas import json_normalize
 from tqdm import tqdm
 import litellm
 from dotenv import load_dotenv
@@ -58,13 +59,12 @@ def generate_posts_with_llm(df, prompt, topics, log_file='logs/generation.log', 
 
     def analyze_post(post_text):
         if pd.isna(post_text) or not str(post_text).strip():
-            return {"summary": "", "var1": "", "var2": "", "var3": ""}
+            return {"summary": ""}
 
         messages = [{"content": f"{prompt} \n\nТекст поста:\n{post_text} \n\nТемы:\n{topics}", "role": "user"}]
 
         try:
             time.sleep(4.05)
-            
             response = litellm.completion(
                 model=MODEL,
                 messages=messages,
@@ -83,36 +83,34 @@ def generate_posts_with_llm(df, prompt, topics, log_file='logs/generation.log', 
                 content = content[:-3]
 
             data = json.loads(content.strip())
-
             try:
-                sources_str = data.get('sources', '')
-                sources_list = sources_str.split(', ') if sources_str else []
-                
-                sources_text = []
-                sources_html = []
-
-                for link in sources_list:
-                    link = link.strip()
-                    if not link:
-                        continue
-                        
-                    sources_data = fetch_webpage_html(link)
-                    if sources_data[0] is not None and sources_data[1] is not None:
-                        sources_html.append(f"Содержимое ссылки {link} : {sources_data[0]}")
-                        sources_text.append(f"Содержимое ссылки {link} : {sources_data[1]}")
-                    else:
-                        logger.warning(f"Пропущена недоступная ссылка: {link}")
-
-                data['sources_text'] = "\n\n\n".join(sources_text)[:49999]
-                data['sources_html'] = "\n\n\n".join(sources_html)[:49999]
-                
-                return data
+                for post in data.get('posts', ''):
+                    sources_str = post.get('sources', '')
+                    sources_list = sources_str.split(', ') if sources_str else []
+                    
+                    sources_text = []
+                    sources_html = []
+                    
+                    for link in sources_list:
+                        link = link.strip()
+                        if not link:
+                            continue
+                            
+                        sources_data = fetch_webpage_html(link)
+                        if sources_data[0] is not None and sources_data[1] is not None:
+                            sources_html.append(f"Содержимое ссылки {link} : {sources_data[0]}")
+                            sources_text.append(f"Содержимое ссылки {link} : {sources_data[1]}")
+                        else:
+                            logger.warning(f"Пропущена недоступная ссылка: {link}")
+                    
+                    post['sources_text'] = "\n\n\n".join(sources_text)[:49990]
+                    post['sources_html'] = "\n\n\n".join(sources_html)[:49990]
+                    
+                return data['posts']
 
             except Exception as inner_e:
                 logger.error(f"Ошибка при обработке источников: {inner_e}")
                 return data
-
-            
 
         except Exception as e:
             logger.error(f"Ошибка при обработке поста: {e}")
@@ -120,21 +118,22 @@ def generate_posts_with_llm(df, prompt, topics, log_file='logs/generation.log', 
                 "topics": "Ошибка генерации",
                 "flag": "FALSE",
                 "summary": "Ошибка генерации",
-                "sources": "Ошибка генерации",
-                "var1": "Ошибка генерации",
-                "var2": "Ошибка генерации",
-                "var3": "Ошибка генерации"
+                "sources": "Ошибка генерации"
             }
-
+    
     tqdm.pandas(desc="Генерация текстов")
-    llm_results = df['Text'].progress_apply(analyze_post)
-    final_df = df.join(pd.DataFrame(llm_results.tolist()))
-
-    logger.info("Генерация текстов успешно завершена.")
+    llm_result = df['Text'].progress_apply(analyze_post)
+    llm_result.name = 'llm_result'
+    final = pd.concat([df, llm_result], axis=1)
+    final = final.explode('llm_result', ignore_index=True)
+    norm = json_normalize(final['llm_result'])
+    norm.index = final.index
+    final = pd.concat([final.drop(columns=['llm_result']), norm], axis=1)
 
     if save_backup_csv:
         output_filename = 'data/generated_posts.csv'
-        final_df.to_csv(output_filename, index=False, encoding='utf-8')
+        final.to_csv(output_filename, index=False, encoding='utf-8')
         logger.info(f"Резервная копия сохранена в файл: {output_filename}")
 
-    return final_df
+    logger.info("Генерация текстов успешно завершена.")
+    return final

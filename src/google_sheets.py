@@ -4,14 +4,14 @@ import pandas as pd
 def get_gspread_client():
     return gspread.service_account(filename='credentials.json')
 
-def upload_csv_to_sheets(csv_file_path, spreadsheet_url, sheet_name="Результат"):
+def upload_csv_to_sheets(csv_file_path, spreadsheet_url, worksheet_name="Результат"):
     """
     Выгружает csv файл в Google Таблицу
     """
     gc = gspread.service_account(filename='credentials.json')
     try:
         sh = gc.open_by_url(spreadsheet_url)
-        worksheet = sh.worksheet(sheet_name)
+        worksheet = sh.worksheet(worksheet_name)
     except Exception as e:
         print(f"Ошибка при доступе к таблице: {e}")
         print("Убедись, что ты дал права редактора email-у сервисного аккаунта!")
