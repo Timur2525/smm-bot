@@ -96,8 +96,8 @@ def fetch_webpage_html(url):
     except Exception as e:
         print(f"Ошибка при загрузке {url}: {e}")
         return [None, None]
-
-def parse_telegram_data(target_channels = None, channels_csv="channels.csv", media_dir="media", log_file="logs/parsing.log", hours_back=4, save_backup_csv=False):
+def parse_telegram_data(target_channels=None, channels_csv="channels.csv", media_dir="media",
+                        log_file="logs/parsing.log", date_start=None, date_end=None, hours_back=4, save_backup_csv=True):
     """
     Собирает посты, качает медиа и возвращает pandas DataFrame.
     """
@@ -111,99 +111,103 @@ def parse_telegram_data(target_channels = None, channels_csv="channels.csv", med
 
     logger.info("=== Запуск модуля парсинга Telegram ===")
 
-    # Загрузка каналов
-    if target_channels == None: 
+    if target_channels is None:
         target_channels = load_channels_from_csv(channels_csv, logger)
         if not target_channels:
             logger.error("Список каналов пуст. Возвращаем пустой DataFrame.")
             return pd.DataFrame()
 
-    # Подключение к Telegram
     client = TelegramClient(phone, api_id, api_hash, system_lang_code="ru_RU")
-    client.start()
-
-    logger.info("Загрузка диалогов для поиска каналов без ссылок...")
-    dialogs_by_name = get_dialogs_dict(client)
     
-    time_limit = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours_back)
-    all_messages_data = []
+    with client:
+        client.start()
 
-    # Основной цикл парсинга
-    for channel_info in target_channels:
-        channel_name = channel_info['name']
-        channel_username = channel_info['username']
+        if None in target_channels:
+            logger.info("Загрузка диалогов для поиска каналов без ссылок...")
+            dialogs_by_name = get_dialogs_dict(client)
         
-        if not channel_username and not channel_name:
-            logger.warning("Пропуск: У канала нет ни name, ни username.")
-            continue
+        # 1. Защита от передачи дат в виде строк (автоматически конвертируем в UTC)
+        if isinstance(date_start, str):
+            date_start = pd.to_datetime(date_start).tz_localize('UTC') if pd.to_datetime(date_start).tzinfo is None else pd.to_datetime(date_start)
+        if isinstance(date_end, str):
+            date_end = pd.to_datetime(date_end).tz_localize('UTC') if pd.to_datetime(date_end).tzinfo is None else pd.to_datetime(date_end)
+
+        # 2. Установка лимитов
+        if date_start is None:
+            time_limit = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours_back)
+        else: 
+            time_limit = date_start
             
-        logger.info(f"Обработка канала: {channel_name}")
+        effective_date_end = date_end if date_end else datetime.datetime.now(datetime.timezone.utc)
         
-        try:
-            # Поиск канала
-            if channel_username:
-                entity = client.get_entity(channel_username)
-            else:
-                entity = dialogs_by_name.get(channel_name)
-                if not entity:
-                    raise ValueError(f"Название '{channel_name}' не найдено среди подписок.")
+        all_messages_data = []
+
+        for channel_info in target_channels:
+            channel_name = channel_info['name']
+            channel_username = channel_info['username']
+
+            if not channel_username and not channel_name:
+                logger.warning("Пропуск: У канала нет ни name, ни username.")
+                continue
+
+            logger.info(f"Обработка канала: {channel_name}")
             
-            count = 0
-            
-            # Перебор сообщений
-            for message in client.iter_messages(entity, offset_date=time_limit, reverse=True):
+            try:
+                if channel_username:
+                    entity = client.get_entity(channel_username)
+                else:
+                    entity = dialogs_by_name.get(channel_name)
+                    if not entity:
+                        raise ValueError(f"Название '{channel_name}' не найдено среди подписок.")
+
+                count = 0
                 
-                if message.text or message.media:
-                    msg_link = f"https://t.me/c/{str(entity.id).replace('-100', '')}/{message.id}"
-                    media_path = "" 
+                # ИДЕМ ОТ НОВЫХ К СТАРЫМ (самый стабильный метод)
+                # Прыгаем во времени на эффективный конец (date_end) и идем назад
+                for message in client.iter_messages(entity, offset_date=effective_date_end):
                     
-                    '''
-                    if message.media:
-                        file_prefix = f"{entity.id}_{message.id}"
-                        logger.info(f"  Скачивание медиа: {message.id}...")
-                        downloaded_file = client.download_media(
-                            message, 
-                            file=os.path.join(media_dir, file_prefix)
-                        )
-                        if downloaded_file:
-                            media_path = downloaded_file
-                    '''
-                    
-                    text = message.text if message.text else ""
-                    if len(text) == 0: continue
-                    # Добавляем словарь в список
-                    all_messages_data.append({
-                        "Date": message.date.strftime("%Y-%m-%d %H:%M:%S"),
-                        "Channel": channel_name,
-                        "Link": msg_link,
-                        "Text": text,
-                        #"Media_Path": media_path,
-                        #"Grouped_ID": message.grouped_id
-                    })
-                    count += 1
-                    
-            logger.info(f"Собрано постов: {count} из '{channel_name}'")
-            
-        except ValueError as ve:
-            logger.error(f"Не найден канал '{channel_name}': {ve}")
-        except Exception as e:
-            logger.exception(f"Ошибка при обработке '{channel_name}': {e}")
+                    # СНАЧАЛА проверяем дату. 
+                    # Если ушли слишком далеко в прошлое (за date_start) - прерываем цикл!
+                    if message.date < time_limit:
+                        break
+                        
+                    if message.text or message.media:
+                        msg_link = f"https://t.me/c/{str(entity.id).replace('-100', '')}/{message.id}"
+                        text = message.text if message.text else ""
+                        
+                        if len(text) == 0: 
+                            continue
 
-    client.disconnect()
+                        all_messages_data.append({
+                            "Date": message.date.strftime("%Y-%m-%d %H:%M:%S"),
+                            "Channel": channel_name,
+                            "Link": msg_link,
+                            "Text": text,
+                        })
+                        count += 1
+                        
+                logger.info(f"Собрано постов: {count} из '{channel_name}'")
+                
+            except ValueError as ve:
+                logger.error(f"Не найден канал '{channel_name}': {ve}")
+            except Exception as e:
+                logger.exception(f"Ошибка при обработке '{channel_name}': {e}")
 
-    # Превращаем собранные данные в DataFrame
-    df = pd.DataFrame(all_messages_data)
-    
-    # Если данные пустые, создаем пустой DataFrame с нужными колонками
-    if df.empty:
-        df = pd.DataFrame(columns=["Date", "Channel", "Link", "Text"])#, "Media_Path", "Grouped_ID"])
+        # 3. Сборка и ПЕРЕВОРОТ датафрейма
+        df = pd.DataFrame(all_messages_data)
 
-    logger.info(f"Парсинг завершен. Итого строк в датафрейме: {len(df)}")
+        if df.empty:
+            df = pd.DataFrame(columns=["Date", "Channel", "Link", "Text"])
+        else:
+            # Поскольку мы парсили от новых к старым, таблица записана задом наперед.
+            # Переворачиваем её ([::-1]), чтобы вернуть правильный хронологический порядок!
+            df = df.iloc[::-1].reset_index(drop=True)
 
-    # Опциональное сохранение (бэкап)
-    if save_backup_csv and not df.empty:
-        backup_name = "data/posts_backup.csv"
+        logger.info(f"Парсинг завершен. Итого строк в датафрейме: {len(df)}")
+
+        #if save_backup_csv and not df.empty:
+        backup_name = "data/posts_backup_mini.csv"
         df.to_csv(backup_name, index=False, encoding='utf-8')
         logger.info(f"Резервная копия сохранена в {backup_name}")
 
-    return df
+        return df
