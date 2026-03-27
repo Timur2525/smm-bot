@@ -1,6 +1,5 @@
 import os
 import csv
-import datetime
 import logging
 import pandas as pd
 import time
@@ -9,6 +8,8 @@ from dotenv import load_dotenv
 import requests
 from bs4 import BeautifulSoup
 import re
+from datetime import datetime,timezone, timedelta
+from zoneinfo import ZoneInfo
 
 def setup_logger(log_file):
     """Настраивает и возвращает логгер."""
@@ -77,9 +78,10 @@ def fetch_webpage_text(url):
 
 def fetch_webpage_html(url):
     """Загружает страницу и возвращает список из двух элементов: HTML код и текст"""
+    logger = logging.getLogger("telegram_parser") 
     time.sleep(2)
     if not url or not isinstance(url, str):
-        return None
+        return [None, None]
     if not url.startswith('http://') and not url.startswith('https://'):
         url = 'https://' + url
     headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
@@ -91,11 +93,11 @@ def fetch_webpage_html(url):
         for element in soup(["script", "style", "meta", "noscript", "header", "footer"]):
             element.decompose()
         text_content = soup.get_text(separator=' ', strip=True)
-        
         return [html_content, text_content]
     except Exception as e:
-        print(f"Ошибка при загрузке {url}: {e}")
+        logger.error(f"Ошибка при загрузке {url}: {e}")
         return [None, None]
+
 def parse_telegram_data(target_channels=None, channels_csv="channels.csv", media_dir="media",
                         log_file="logs/parsing.log", date_start=None, date_end=None, hours_back=4, save_backup_csv=True):
     """
@@ -106,10 +108,19 @@ def parse_telegram_data(target_channels=None, channels_csv="channels.csv", media
     api_hash = os.getenv('API_HASH')
     phone = os.getenv('PHONE')
 
-    os.makedirs(media_dir, exist_ok=True)
-    logger = setup_logger(log_file)
+    proxy = {
+        "proxy_type": os.getenv('PROXY_TYPE'),
+        "addr": os.getenv('PROXY_ADDR'),
+        "port": int(os.getenv('PROXY_PORT')),
+        "username": os.getenv('PROXY_USERNAME'),
+        "password": os.getenv('PROXY_PASSWORD'),
+        "rdns": True
+    }
 
+    #os.makedirs(media_dir, exist_ok=True)
+    logger = setup_logger(log_file)
     logger.info("=== Запуск модуля парсинга Telegram ===")
+    ekb_tz = ZoneInfo("Asia/Yekaterinburg")
 
     if target_channels is None:
         target_channels = load_channels_from_csv(channels_csv, logger)
@@ -117,7 +128,7 @@ def parse_telegram_data(target_channels=None, channels_csv="channels.csv", media
             logger.error("Список каналов пуст. Возвращаем пустой DataFrame.")
             return pd.DataFrame()
 
-    client = TelegramClient(phone, api_id, api_hash, system_lang_code="ru_RU")
+    client = TelegramClient(phone, api_id, api_hash, proxy=proxy, system_lang_code="ru_RU", timeout=20, connection_retries=10, retry_delay=10)
     
     with client:
         client.start()
@@ -125,8 +136,7 @@ def parse_telegram_data(target_channels=None, channels_csv="channels.csv", media
         if None in target_channels:
             logger.info("Загрузка диалогов для поиска каналов без ссылок...")
             dialogs_by_name = get_dialogs_dict(client)
-        
-        # 1. Защита от передачи дат в виде строк (автоматически конвертируем в UTC)
+
         if isinstance(date_start, str):
             date_start = pd.to_datetime(date_start).tz_localize('UTC') if pd.to_datetime(date_start).tzinfo is None else pd.to_datetime(date_start)
         if isinstance(date_end, str):
@@ -134,11 +144,11 @@ def parse_telegram_data(target_channels=None, channels_csv="channels.csv", media
 
         # 2. Установка лимитов
         if date_start is None:
-            time_limit = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours_back)
+            time_limit = datetime.now(timezone.utc) - timedelta(hours=hours_back)
         else: 
             time_limit = date_start
             
-        effective_date_end = date_end if date_end else datetime.datetime.now(datetime.timezone.utc)
+        effective_date_end = date_end if date_end else datetime.now(timezone.utc)
         
         all_messages_data = []
 
@@ -161,17 +171,15 @@ def parse_telegram_data(target_channels=None, channels_csv="channels.csv", media
                         raise ValueError(f"Название '{channel_name}' не найдено среди подписок.")
 
                 count = 0
-                
-                # ИДЕМ ОТ НОВЫХ К СТАРЫМ (самый стабильный метод)
-                # Прыгаем во времени на эффективный конец (date_end) и идем назад
+
                 for message in client.iter_messages(entity, offset_date=effective_date_end):
                     
-                    # СНАЧАЛА проверяем дату. 
-                    # Если ушли слишком далеко в прошлое (за date_start) - прерываем цикл!
+                    ekb_time = message.date.astimezone(ekb_tz)
+
                     if message.date < time_limit:
                         break
                         
-                    if message.text or message.media:
+                    if message.text:
                         msg_link = f"https://t.me/c/{str(entity.id).replace('-100', '')}/{message.id}"
                         text = message.text if message.text else ""
                         
@@ -179,7 +187,7 @@ def parse_telegram_data(target_channels=None, channels_csv="channels.csv", media
                             continue
 
                         all_messages_data.append({
-                            "Date": message.date.strftime("%Y-%m-%d %H:%M:%S"),
+                            "Date": ekb_time.strftime("%Y-%m-%d %H:%M:%S"),
                             "Channel": channel_name,
                             "Link": msg_link,
                             "Text": text,
@@ -193,19 +201,15 @@ def parse_telegram_data(target_channels=None, channels_csv="channels.csv", media
             except Exception as e:
                 logger.exception(f"Ошибка при обработке '{channel_name}': {e}")
 
-        # 3. Сборка и ПЕРЕВОРОТ датафрейма
         df = pd.DataFrame(all_messages_data)
 
         if df.empty:
             df = pd.DataFrame(columns=["Date", "Channel", "Link", "Text"])
         else:
-            # Поскольку мы парсили от новых к старым, таблица записана задом наперед.
-            # Переворачиваем её ([::-1]), чтобы вернуть правильный хронологический порядок!
             df = df.iloc[::-1].reset_index(drop=True)
 
         logger.info(f"Парсинг завершен. Итого строк в датафрейме: {len(df)}")
 
-        #if save_backup_csv and not df.empty:
         backup_name = "data/posts_backup_mini.csv"
         df.to_csv(backup_name, index=False, encoding='utf-8')
         logger.info(f"Резервная копия сохранена в {backup_name}")
