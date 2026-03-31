@@ -10,6 +10,9 @@ from gspread_formatting import (
     set_row_height,
     textFormat
 )
+from .logger_config import get_logger
+
+logger = get_logger(__name__)
 
 def get_gspread_client():
     return gspread.service_account(filename='credentials.json')

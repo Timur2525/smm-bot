@@ -9,50 +9,127 @@ import requests
 from bs4 import BeautifulSoup
 import re
 from datetime import datetime,timezone, timedelta
+from datetime import tzinfo
 from zoneinfo import ZoneInfo
+from .logger_config import get_logger
 
-def setup_logger(log_file):
-    """Настраивает и возвращает логгер."""
-    logger = logging.getLogger("telegram_parser")
+logger = get_logger(__name__)
+
+def get_telegram_config():
+    """Загружает конфиг из .env и возвращает словарь параметров."""
+    load_dotenv()
+    return {
+        "api_id": int(os.getenv('API_ID')),
+        "api_hash": os.getenv('API_HASH'),
+        "phone": os.getenv('PHONE'),
+        "proxy": {
+            "proxy_type": os.getenv('PROXY_TYPE'),
+            "addr": os.getenv('PROXY_ADDR'),
+            "port": int(os.getenv('PROXY_PORT')),
+            "username": os.getenv('PROXY_USERNAME'),
+            "password": os.getenv('PROXY_PASSWORD'),
+            "rdns": True
+        }
+    }
+
+def create_client(config):
+    """Создает экземпляр TelegramClient."""
+    return TelegramClient(
+        config["phone"], config["api_id"], config["api_hash"],
+        proxy=config["proxy"], 
+        system_lang_code="ru_RU", timeout=20, 
+        connection_retries=10, retry_delay=10
+    )
+
+def get_date_limits(date_start, date_end):
+    """Вычисляет границы временного диапазона."""
+    ekb_tz = ZoneInfo("Asia/Yekaterinburg")
+    if isinstance(date_start, str):
+        date_start = pd.to_datetime(date_start)
+        if date_start.tzinfo is None: date_start = date_start.tz_localize('UTC')
+
+    if isinstance(date_end, str):
+        date_end = pd.to_datetime(date_end)
+        if date_end.tzinfo is None: date_end = date_end.tz_localize('UTC')
+
+    return date_start, date_end
+
+def resolve_entity(client, channel_info, dialogs_by_name):
+    """Находит entity канала по username или имени."""
+    username = channel_info.get('username')
+    name = channel_info.get('name')
+
+    if username:
+        return client.get_entity(username)
     
-    if not logger.handlers:
-        logger.setLevel(logging.INFO)
-        formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
-        
-        # Запись в файл
-        file_handler = logging.FileHandler(log_file, encoding='utf-8')
-        file_handler.setFormatter(formatter)
-        logger.addHandler(file_handler)
-        
-        # Вывод в консоль
-        console_handler = logging.StreamHandler()
-        console_handler.setFormatter(formatter)
-        logger.addHandler(console_handler)
-        
-        logging.getLogger('telethon').setLevel(logging.WARNING)
-        
-    return logger
-
-def load_channels_from_csv(filepath, logger):
-    """Считывает список каналов из CSV файла."""
-    channels = []
-    if not os.path.exists(filepath):
-        logger.error(f"Файл {filepath} не найден.")
-        return channels
+    if name:
+        entity = dialogs_by_name.get(name)
+        if not entity:
+            raise ValueError(f"Канал '{name}' не найден в подписках.")
+        return entity
     
-    with open(filepath, 'r', encoding='utf-8') as f:
-        reader = csv.DictReader(f, delimiter=',')
-        for row in reader:
-            channels.append({
-                'name': row.get('name', '').strip(),
-                'username': row.get('username', '').strip()
-            })
-    return channels
+    raise ValueError("У канала нет ни username, ни name.")
 
-def get_dialogs_dict(client):
-    """Возвращает словарь {Имя_канала: Объект_канала} для поиска без ссылок."""
-    dialogs = client.get_dialogs()
-    return {dialog.name: dialog.entity for dialog in dialogs}
+def process_message(message, entity, channel_name, tz):
+    """Превращает объект Message в словарь с данными."""
+    if not message.text:
+        return None
+    local_time = message.date.astimezone(tz)
+    chat_id_str = str(entity.id).replace('-100', '')
+    link = f"https://t.me/c/{chat_id_str}/{message.id}"
+
+    return {
+        "date": local_time.strftime("%Y-%m-%d %H:%M:%S"),
+        "channel": channel_name,
+        "link": link,
+        "text": message.text,
+    }
+
+def fetch_messages_from_channel(client, entity, channel_name, date_start, date_end, tz):
+    """Скачивает и парсит сообщения из одного канала."""
+    messages_data = []
+    count = 0
+    for message in client.iter_messages(entity, offset_date=date_end):
+        if message.date < date_start:
+            break
+        
+        msg_dict = process_message(message, entity, channel_name, tz)
+        if msg_dict:
+            messages_data.append(msg_dict)
+            count += 1
+            
+    logger.info(f"Собрано постов: {count} из '{channel_name}'")
+    return messages_data
+
+def parse_telegram_data(target_channels=None, date_start=None, date_end=None, time_zone=ZoneInfo("Asia/Yekaterinburg")):
+
+    config = get_telegram_config()
+    client = create_client(config)
+    date_start, date_end = get_date_limits(date_start, date_end)
+
+    if not target_channels:
+        logger.error("The target channel list is empty")
+        return pd.DataFrame()
+    
+    data = []
+
+    with client:
+        client.start()
+        dialogs_by_name = {}
+        needs_dialogs = any(not ch.get('username') for ch in target_channels)
+        if needs_dialogs:
+            logger.info("Загрузка диалогов...")
+            dialogs_by_name = get_dialogs_dict(client)
+        for channel_info in target_channels:
+            try:
+                entity = resolve_entity(client, channel_info, dialogs_by_name)
+                channel_data = fetch_messages_from_channel(client, entity, channel_info['name'], date_start, date_end, time_zone)
+                data.extend(channel_data)
+            except Exception as e:
+                logger.exception(f"Ошибка при обработке канала {channel_info.get('name')}: {e}")
+    
+    df = pd.DataFrame(data)
+    return df
 
 def fetch_webpage_text(url):
     """Загружает и парсит веб-страницу"""
@@ -78,7 +155,6 @@ def fetch_webpage_text(url):
 
 def fetch_webpage_html(url):
     """Загружает страницу и возвращает список из двух элементов: HTML код и текст"""
-    logger = logging.getLogger("telegram_parser") 
     time.sleep(2)
     if not url or not isinstance(url, str):
         return [None, None]
@@ -97,121 +173,3 @@ def fetch_webpage_html(url):
     except Exception as e:
         logger.error(f"Ошибка при загрузке {url}: {e}")
         return [None, None]
-
-def parse_telegram_data(target_channels=None, channels_csv="channels.csv", media_dir="media",
-                        log_file="logs/parsing.log", date_start=None, date_end=None, hours_back=4, save_backup_csv=True):
-    """
-    Собирает посты, качает медиа и возвращает pandas DataFrame.
-    """
-    load_dotenv()
-    api_id = int(os.getenv('API_ID'))
-    api_hash = os.getenv('API_HASH')
-    phone = os.getenv('PHONE')
-
-    proxy = {
-        "proxy_type": os.getenv('PROXY_TYPE'),
-        "addr": os.getenv('PROXY_ADDR'),
-        "port": int(os.getenv('PROXY_PORT')),
-        "username": os.getenv('PROXY_USERNAME'),
-        "password": os.getenv('PROXY_PASSWORD'),
-        "rdns": True
-    }
-
-    #os.makedirs(media_dir, exist_ok=True)
-    logger = setup_logger(log_file)
-    logger.info("=== Запуск модуля парсинга Telegram ===")
-    ekb_tz = ZoneInfo("Asia/Yekaterinburg")
-
-    if target_channels is None:
-        target_channels = load_channels_from_csv(channels_csv, logger)
-        if not target_channels:
-            logger.error("Список каналов пуст. Возвращаем пустой DataFrame.")
-            return pd.DataFrame()
-
-    client = TelegramClient(phone, api_id, api_hash, proxy=proxy, system_lang_code="ru_RU", timeout=20, connection_retries=10, retry_delay=10)
-    
-    with client:
-        client.start()
-
-        if None in target_channels:
-            logger.info("Загрузка диалогов для поиска каналов без ссылок...")
-            dialogs_by_name = get_dialogs_dict(client)
-
-        if isinstance(date_start, str):
-            date_start = pd.to_datetime(date_start).tz_localize('UTC') if pd.to_datetime(date_start).tzinfo is None else pd.to_datetime(date_start)
-        if isinstance(date_end, str):
-            date_end = pd.to_datetime(date_end).tz_localize('UTC') if pd.to_datetime(date_end).tzinfo is None else pd.to_datetime(date_end)
-
-        # 2. Установка лимитов
-        if date_start is None:
-            time_limit = datetime.now(timezone.utc) - timedelta(hours=hours_back)
-        else: 
-            time_limit = date_start
-            
-        effective_date_end = date_end if date_end else datetime.now(timezone.utc)
-        
-        all_messages_data = []
-
-        for channel_info in target_channels:
-            channel_name = channel_info['name']
-            channel_username = channel_info['username']
-
-            if not channel_username and not channel_name:
-                logger.warning("Пропуск: У канала нет ни name, ни username.")
-                continue
-
-            logger.info(f"Обработка канала: {channel_name}")
-            
-            try:
-                if channel_username:
-                    entity = client.get_entity(channel_username)
-                else:
-                    entity = dialogs_by_name.get(channel_name)
-                    if not entity:
-                        raise ValueError(f"Название '{channel_name}' не найдено среди подписок.")
-
-                count = 0
-
-                for message in client.iter_messages(entity, offset_date=effective_date_end):
-                    
-                    ekb_time = message.date.astimezone(ekb_tz)
-
-                    if message.date < time_limit:
-                        break
-                        
-                    if message.text:
-                        msg_link = f"https://t.me/c/{str(entity.id).replace('-100', '')}/{message.id}"
-                        text = message.text if message.text else ""
-                        
-                        if len(text) == 0: 
-                            continue
-
-                        all_messages_data.append({
-                            "Date": ekb_time.strftime("%Y-%m-%d %H:%M:%S"),
-                            "Channel": channel_name,
-                            "Link": msg_link,
-                            "Text": text,
-                        })
-                        count += 1
-                        
-                logger.info(f"Собрано постов: {count} из '{channel_name}'")
-                
-            except ValueError as ve:
-                logger.error(f"Не найден канал '{channel_name}': {ve}")
-            except Exception as e:
-                logger.exception(f"Ошибка при обработке '{channel_name}': {e}")
-
-        df = pd.DataFrame(all_messages_data)
-
-        if df.empty:
-            df = pd.DataFrame(columns=["Date", "Channel", "Link", "Text"])
-        else:
-            df = df.iloc[::-1].reset_index(drop=True)
-
-        logger.info(f"Парсинг завершен. Итого строк в датафрейме: {len(df)}")
-
-        backup_name = "data/posts_backup_mini.csv"
-        df.to_csv(backup_name, index=False, encoding='utf-8')
-        logger.info(f"Резервная копия сохранена в {backup_name}")
-
-        return df

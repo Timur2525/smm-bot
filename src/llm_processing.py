@@ -12,30 +12,9 @@ from src.parsing import fetch_webpage_text
 from ratelimit import limits, sleep_and_retry
 from typing import Optional, Dict, Any
 from tenacity import retry, stop_after_attempt, wait_exponential
+from .logger_config import get_logger
 
-def setup_llm_logger(log_file):
-    """Настраивает логгер для модуля LLM."""
-    logger = logging.getLogger("llm_generation")
-    if not logger.handlers:
-        logger.setLevel(logging.INFO)
-        formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
-
-        file_handler = logging.FileHandler(log_file, encoding='utf-8')
-        file_handler.setLevel(logging.INFO)
-        file_handler.setFormatter(formatter)
-
-        console_handler = logging.StreamHandler()
-        console_handler.setLevel(logging.WARNING) 
-        console_handler.setFormatter(formatter)
-
-        logger.addHandler(file_handler)
-        logger.addHandler(console_handler)
-        
-    return logger
-
-logger = logging.getLogger(__name__)
-litellm.set_verbose = False
-logging.getLogger("LiteLLM").setLevel(logging.WARNING)
+logger = get_logger(__name__)
 
 class LLM_client:
     def __init__(self, model: str, api_key: str, base_url: str, default_params: Optional[Dict[str, Any]], limit: int = 15):
@@ -70,7 +49,7 @@ class LLM_client:
         else: return data[column]
 
 
-    def process_dataframe(self, df: pd.DataFrame, columns: list, system_prompt: str, name: str='New_col', list_name: str=None ):
+    def process_dataframe(self, df: pd.DataFrame, columns: list, system_prompt: str, name: str='New_col', list_name: str=None):
         def make_prompt(row):
             values = [str(col) + ": \n" + str(row[col]) for col in columns]
             prompt = '\n\n'.join(values)
@@ -106,9 +85,9 @@ def generate(df, processing_prompt, filter_prompt):
     API_KEY = os.getenv('API_KEY')
     BASE_URL = os.getenv('BASE_URL')
 
-    llm = LLM_client(MODEL, API_KEY, BASE_URL, default_params={"extra_body": {"reasoning_effort": "high"}}, limit=15)
+    llm = LLM_client(MODEL, API_KEY, BASE_URL, default_params={"extra_body": {"reasoning_effort": "low"}}, limit=15)
 
-    df = llm.process_dataframe(df, ['Text'], system_prompt=processing_prompt, name='llm_result', list_name='posts')
+    df = llm.process_dataframe(df, ['text'], system_prompt=processing_prompt, name='llm_result', list_name='posts')
     df = df.explode('llm_result', ignore_index=True)
     norm = json_normalize(df['llm_result'])
     df = pd.concat([df.drop(columns=['llm_result']), norm], axis=1)
