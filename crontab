@@ -1,0 +1,1 @@
+*/5 * * * * cd /smm-bot && /usr/local/bin/python main.py >> /var/log/cron.log 2>&1

@@ -36,6 +36,7 @@ class LLM_client:
             "api_key": self.api_key,
             "base_url": self.base_url,
             "messages": [{"content": f"{system_prompt} \n\n {user_prompt}", "role": "user"}],
+            #"response_format": {"type": "json_object"},
             **kwargs
         }
         try:
@@ -43,8 +44,9 @@ class LLM_client:
         except Exception as e:
             logger.error(f"Exception during completion: {e}", exc_info=True)
             raise
-        content = response['choices'][0]['message']['content'].strip()
-        data = json.loads(content.strip())
+        if len(response['choices'][0]['message']['content']) > 0:
+            content = response['choices'][0]['message']['content'].strip()
+            data = json.loads(content.strip())
         if column is None: return data
         else: return data[column]
 
@@ -63,7 +65,7 @@ def get_combined_text_from_urls(sources_list: list):
     sources_text = []
     for link in sources_list:
         link = link.strip()
-        if not link:
+        if not link or "https://t.me" in link:
             continue
         sources_data = fetch_webpage_text(link)
         if sources_data is not None:
@@ -85,12 +87,17 @@ def generate(df, processing_prompt, filter_prompt):
     API_KEY = os.getenv('API_KEY')
     BASE_URL = os.getenv('BASE_URL')
 
-    llm = LLM_client(MODEL, API_KEY, BASE_URL, default_params={"extra_body": {"reasoning_effort": "low"}}, limit=15)
+    llm = LLM_client(MODEL, API_KEY, BASE_URL, default_params={"extra_body": {"reasoning_effort": "high"}}, limit=15)
 
     df = llm.process_dataframe(df, ['text'], system_prompt=processing_prompt, name='llm_result', list_name='posts')
     df = df.explode('llm_result', ignore_index=True)
+    df = df[df['llm_result'].apply(lambda x: isinstance(x, dict))]
+    output_filename = 'data/posts_spl.csv'
+    df.to_csv(output_filename, index=False, encoding='utf-8')
+
     norm = json_normalize(df['llm_result'])
     df = pd.concat([df.drop(columns=['llm_result']), norm], axis=1)
+    df.to_csv(output_filename, index=False, encoding='utf-8')
 
     df = parce_source(df, 'sources', name='sources_text', limit=49000)
 

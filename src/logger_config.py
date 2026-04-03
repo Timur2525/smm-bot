@@ -48,6 +48,9 @@ def setup_logging() -> None:
     app_logger.addHandler(error_file_handler)
     app_logger.addHandler(console_handler)
 
+    logging.getLogger("LiteLLM").setLevel(logging.WARNING)
+    logging.getLogger("litellm").setLevel(logging.WARNING)
+
 
 def get_logger(name: str) -> logging.Logger:
     return logging.getLogger(name)

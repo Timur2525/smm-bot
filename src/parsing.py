@@ -4,42 +4,38 @@ import logging
 import pandas as pd
 import time
 from telethon.sync import TelegramClient
+from telethon import connection
+from python_socks import ProxyType
 from dotenv import load_dotenv
 import requests
 from bs4 import BeautifulSoup
 import re
-from datetime import datetime,timezone, timedelta
+from datetime import datetime,timezone,timedelta
 from datetime import tzinfo
 from zoneinfo import ZoneInfo
 from .logger_config import get_logger
 
 logger = get_logger(__name__)
 
-def get_telegram_config():
-    """Загружает конфиг из .env и возвращает словарь параметров."""
-    load_dotenv()
-    return {
-        "api_id": int(os.getenv('API_ID')),
-        "api_hash": os.getenv('API_HASH'),
-        "phone": os.getenv('PHONE'),
-        "proxy": {
-            "proxy_type": os.getenv('PROXY_TYPE'),
-            "addr": os.getenv('PROXY_ADDR'),
-            "port": int(os.getenv('PROXY_PORT')),
-            "username": os.getenv('PROXY_USERNAME'),
-            "password": os.getenv('PROXY_PASSWORD'),
-            "rdns": True
-        }
-    }
-
-def create_client(config):
+def create_client():
     """Создает экземпляр TelegramClient."""
-    return TelegramClient(
-        config["phone"], config["api_id"], config["api_hash"],
-        proxy=config["proxy"], 
-        system_lang_code="ru_RU", timeout=20, 
-        connection_retries=10, retry_delay=10
-    )
+
+    return  TelegramClient (
+                os.getenv('PHONE'), 
+                int(os.getenv('API_ID')), 
+                os.getenv('API_HASH'),
+                
+                proxy={ 'proxy_type': os.getenv('PROXY_TYPE'), 
+                        'addr': os.getenv('PROXY_ADDR'), 
+                        'port': int(os.getenv('PROXY_PORT')),
+                        'username': os.getenv('PROXY_USERNAME'),
+                        'password': os.getenv('PROXY_PASSWORD')
+                },
+                system_lang_code="ru_RU", 
+                timeout=30, 
+                connection_retries=30, 
+                retry_delay=10
+            )
 
 def get_date_limits(date_start, date_end):
     """Вычисляет границы временного диапазона."""
@@ -103,8 +99,7 @@ def fetch_messages_from_channel(client, entity, channel_name, date_start, date_e
 
 def parse_telegram_data(target_channels=None, date_start=None, date_end=None, time_zone=ZoneInfo("Asia/Yekaterinburg")):
 
-    config = get_telegram_config()
-    client = create_client(config)
+    client = create_client()
     date_start, date_end = get_date_limits(date_start, date_end)
 
     if not target_channels:
@@ -113,8 +108,8 @@ def parse_telegram_data(target_channels=None, date_start=None, date_end=None, ti
     
     data = []
 
+    client.start()
     with client:
-        client.start()
         dialogs_by_name = {}
         needs_dialogs = any(not ch.get('username') for ch in target_channels)
         if needs_dialogs:
@@ -127,7 +122,6 @@ def parse_telegram_data(target_channels=None, date_start=None, date_end=None, ti
                 data.extend(channel_data)
             except Exception as e:
                 logger.exception(f"Ошибка при обработке канала {channel_info.get('name')}: {e}")
-    
     df = pd.DataFrame(data)
     return df
 

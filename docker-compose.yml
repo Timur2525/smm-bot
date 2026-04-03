@@ -1,0 +1,20 @@
+version: '3.8'
+
+services:
+  smm-bot:
+    build: .
+    container_name: smm-bot
+    volumes:
+      - ./data:/smm-bot/data
+      - ./logs:/smm-bot/logs
+      
+      - ./.env:/smm-bot/.env:ro
+      - ./credentials.json:/smm-bot/credentials.json:ro
+      - ./+79512486754.session:/smm-bot/+79512486754.session:ro
+      - ./last_date.txt:/smm-bot/last_date.txt
+    
+    environment:
+      - PYTHONUNBUFFERED=1
+      - TZ=Asia/Yekaterinburg
+    
+    restart: unless-stopped

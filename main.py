@@ -1,6 +1,5 @@
 from src.parsing import parse_telegram_data
 from src.llm_processing import generate
-from src.grouping import group_posts
 from src.google_sheets import upload_dataframe_to_sheets
 from src.google_sheets import upload_csv_to_sheets
 from src.google_sheets import get_sheet_as_dataframe
@@ -22,8 +21,7 @@ def main():
     # название недели
     now = datetime.now()
     year, week_num, _ = now.isocalendar()
-    sheet_name = f"{year}-W{week_num:02d}"
-
+    sheet_name = f"{year}-W{week_num:02d}" + "test" + str(now)
 
     df_channels = get_sheet_as_dataframe(SHEET_URL, "Каналы")
     df_channels = df_channels[df_channels['name'] != ""] 
@@ -50,7 +48,6 @@ def main():
                 date_start = datetime.fromisoformat(f.read().strip())
     except:
         date_start = datetime.now(timezone.utc) - timedelta(hours=24)
-
     date_end = datetime.now(timezone.utc)
     start_ekb = date_start.astimezone(ekb_tz)
     end_ekb = date_end.astimezone(ekb_tz)
@@ -61,9 +58,12 @@ def main():
         date_end=end_ekb,
         time_zone=ekb_tz
     )
-    
+
+    # df_posts = pd.read_csv("data/posts_backup_mini.csv")
+    # df_posts = df_posts[df_posts['channel'] == 'База знаний AI'].head(2)
+
     df_after_llm = generate(df_posts, processing_prompt=prompt_text + "ТЕМЫ: " + topics_text + "ТЕКСТ ПОСТА: \n", filter_prompt=filter_prompt)
-    df_after_llm = df_after_llm[df_after_llm['trigger'] != False]
+    df_after_llm = df_after_llm[df_after_llm['trigger'] != "FALSE"]
     if not df_after_llm.empty:
         upload_dataframe_to_sheets(df_after_llm, SHEET_URL, worksheet_name=sheet_name)
         with open('input/last_date.txt', 'w') as f:

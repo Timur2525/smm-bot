@@ -37,7 +37,7 @@ def upload_csv_to_sheets(csv_file_path, spreadsheet_url, worksheet_name="Рез�
     worksheet.update('A1', data_to_upload) 
     print("Данные из локального CSV успешно загружены в Google Таблицу!")
 
-def upload_dataframe_to_sheets(df_new, sheet_url, worksheet_name, date_column="Date"):
+def upload_dataframe_to_sheets(df_new, sheet_url, worksheet_name, date_column="date"):
     """
     Добавляет новые данные, сортирует их (новые сверху) и сохраняет в Google Таблицу.
     Создает лист, если его нет.
