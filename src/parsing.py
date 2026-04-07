@@ -113,7 +113,7 @@ def parse_telegram_data(target_channels=None, date_start=None, date_end=None, ti
         dialogs_by_name = {}
         needs_dialogs = any(not ch.get('username') for ch in target_channels)
         if needs_dialogs:
-            logger.info("Загрузка диалогов...")
+            logger.info("loading dialogs")
             dialogs_by_name = get_dialogs_dict(client)
         for channel_info in target_channels:
             try:
@@ -121,7 +121,7 @@ def parse_telegram_data(target_channels=None, date_start=None, date_end=None, ti
                 channel_data = fetch_messages_from_channel(client, entity, channel_info['name'], date_start, date_end, time_zone)
                 data.extend(channel_data)
             except Exception as e:
-                logger.exception(f"Ошибка при обработке канала {channel_info.get('name')}: {e}")
+                logger.exception(f"Channel processing error {channel_info.get('name')}: {e}")
     df = pd.DataFrame(data)
     return df
 
@@ -144,7 +144,7 @@ def fetch_webpage_text(url):
         
         return text
     except Exception as e:
-        logger.error(f"Ошибка при загрузке {url}: {e}")
+        logger.error(f"Error when uploading {url}: {e}")
         return None
 
 def fetch_webpage_html(url):
@@ -165,5 +165,5 @@ def fetch_webpage_html(url):
         text_content = soup.get_text(separator=' ', strip=True)
         return [html_content, text_content]
     except Exception as e:
-        logger.error(f"Ошибка при загрузке {url}: {e}")
+        logger.error(f"Error when uploading {url}: {e}")
         return [None, None]

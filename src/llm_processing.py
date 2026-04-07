@@ -48,7 +48,7 @@ class LLM_client:
             content = response['choices'][0]['message']['content'].strip()
             data = json.loads(content.strip())
         if column is None: return data
-        else: return data[column]
+        else: return data.get(column)
 
 
     def process_dataframe(self, df: pd.DataFrame, columns: list, system_prompt: str, name: str='New_col', list_name: str=None):
@@ -71,17 +71,16 @@ def get_combined_text_from_urls(sources_list: list):
         if sources_data is not None:
             sources_text.append(f"Содержимое ссылки {link} : {sources_data}")
         else:
-            logger.warning(f"Пропущена недоступная ссылка: {link}")
+            logger.warning(f"An inaccessible link was missed: {link}")
     return sources_text
 
-def parce_source(df, column: str, name: str='sources_text', limit=49999):
+def parse_source(df, column: str, name: str='sources_text', limit=49999):
     tqdm.pandas(desc="Ссылки")
     data = df.progress_apply(lambda row: "\n\n".join(get_combined_text_from_urls(row[column].split(',')))[:limit], axis=1)
     data.name = name
     return pd.concat([df, data], axis=1)
 
 def generate(df, processing_prompt, filter_prompt):
-    logging.basicConfig(level=logging.INFO)
     load_dotenv()
     MODEL = os.getenv('MODEL')
     API_KEY = os.getenv('API_KEY')
@@ -92,21 +91,16 @@ def generate(df, processing_prompt, filter_prompt):
     df = llm.process_dataframe(df, ['text'], system_prompt=processing_prompt, name='llm_result', list_name='posts')
     df = df.explode('llm_result', ignore_index=True)
     df = df[df['llm_result'].apply(lambda x: isinstance(x, dict))]
-    output_filename = 'data/posts_spl.csv'
-    df.to_csv(output_filename, index=False, encoding='utf-8')
 
     norm = json_normalize(df['llm_result'])
     df = pd.concat([df.drop(columns=['llm_result']), norm], axis=1)
     df.to_csv(output_filename, index=False, encoding='utf-8')
 
-    df = parce_source(df, 'sources', name='sources_text', limit=49000)
+    df = parse_source(df, 'sources', name='sources_text', limit=49000)
 
     df = llm.process_dataframe(df, columns=['summary', 'sources_text'], system_prompt=filter_prompt, name='llm_result')
 
     norm = json_normalize(df['llm_result'])
     df = pd.concat([df.drop(columns=['llm_result']), norm], axis=1)
-
-    output_filename = 'data/generated_posts_mini_5.csv'
-    df.to_csv(output_filename, index=False, encoding='utf-8')
 
     return df

@@ -7,11 +7,11 @@ services:
     volumes:
       - ./data:/smm-bot/data
       - ./logs:/smm-bot/logs
-      
-      - ./.env:/smm-bot/.env:ro
-      - ./credentials.json:/smm-bot/credentials.json:ro
-      - ./+79512486754.session:/smm-bot/+79512486754.session:ro
-      - ./last_date.txt:/smm-bot/last_date.txt
+      - ./input:/smm-bot/input
+      - ./config:/smm-bot/config
+      - ./.env:/smm-bot/.env
+      - ./credentials.json:/smm-bot/credentials.json
+      - ./+79512486754.session:/smm-bot/+79512486754.session
     
     environment:
       - PYTHONUNBUFFERED=1

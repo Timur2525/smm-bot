@@ -17,26 +17,6 @@ logger = get_logger(__name__)
 def get_gspread_client():
     return gspread.service_account(filename='credentials.json')
 
-def upload_csv_to_sheets(csv_file_path, spreadsheet_url, worksheet_name="Результат"):
-    """
-    Выгружает csv файл в Google Таблицу
-    """
-    gc = gspread.service_account(filename='credentials.json')
-    try:
-        sh = gc.open_by_url(spreadsheet_url)
-        worksheet = sh.worksheet(worksheet_name)
-    except Exception as e:
-        print(f"Ошибка при доступе к таблице: {e}")
-        print("Убедись, что ты дал права редактора email-у сервисного аккаунта!")
-        return
-    
-    df = pd.read_csv(csv_file_path)
-    df = df.fillna("")
-    data_to_upload = [df.columns.values.tolist()] + df.values.tolist()
-    worksheet.clear()
-    worksheet.update('A1', data_to_upload) 
-    print("Данные из локального CSV успешно загружены в Google Таблицу!")
-
 def upload_dataframe_to_sheets(df_new, sheet_url, worksheet_name, date_column="date"):
     """
     Добавляет новые данные, сортирует их (новые сверху) и сохраняет в Google Таблицу.
@@ -46,11 +26,11 @@ def upload_dataframe_to_sheets(df_new, sheet_url, worksheet_name, date_column="d
         gc = get_gspread_client()
         sh = gc.open_by_url(sheet_url)
         
-        # Проверяем, существует ли лист, если нет - создаем
+        # Проверка на существование листа
         try:
             worksheet = sh.worksheet(worksheet_name)
         except gspread.exceptions.WorksheetNotFound:
-            print(f"Лист '{worksheet_name}' не найден, создаем новый...")
+            logger.info(f"Лист '{worksheet_name}' не найден, создаем новый...")
             worksheet = sh.add_worksheet(title=worksheet_name, rows="1", cols=20)
             df_existing = pd.DataFrame()
         else:
@@ -65,7 +45,7 @@ def upload_dataframe_to_sheets(df_new, sheet_url, worksheet_name, date_column="d
             df_combined[date_column] = pd.to_datetime(df_combined[date_column], errors='coerce')
             df_combined = df_combined.sort_values(by=date_column, ascending=False, na_position='last')
         else:
-            print(f"Предупреждение: Колонка с датой '{date_column}' не найдена. Сортировка не применена.")
+            logger.warning(f"Warning: Колонка с датой '{date_column}' не найдена. Сортировка не применена.")
 
         if date_column in df_combined.columns:
             df_combined[date_column] = df_combined[date_column].astype(str)
@@ -103,15 +83,11 @@ def upload_dataframe_to_sheets(df_new, sheet_url, worksheet_name, date_column="d
         if rows_count > 1:
             set_row_height(worksheet, f'2:{rows_count}', 206)
 
-        print(f"Успешно сохранено {len(df_new)} новых постов. Форматирование применено.")
+        logger.info(f"Успешно сохранено {len(df_new)} новых постов. Форматирование применено.")
 
     except Exception as e:
-        print(f"Ошибка при выгрузке данных: {e}")
-
-        print(f"Успешно сохранено {len(df_new)} новых постов на лист '{worksheet_name}'. Всего записей: {len(df_combined)}")
-
-    except Exception as e:
-        print(f"Ошибка при выгрузке данных: {e}")
+        logger.error(f"Ошибка при выгрузке данных: {e}")
+        logger.info(f"Успешно сохранено {len(df_new)} новых постов на лист '{worksheet_name}'. Всего записей: {len(df_combined)}")
 
 def get_sheet_as_dataframe(sheet_url, worksheet_name):
     """
@@ -133,5 +109,5 @@ def get_sheet_as_dataframe(sheet_url, worksheet_name):
     except gspread.exceptions.WorksheetNotFound:
         return pd.DataFrame()
     except Exception as e:
-        print(f"Ошибка при чтении данных: {e}")
+        logger.error(f"Ошибка при чтении данных: {e}")
         return pd.DataFrame()
