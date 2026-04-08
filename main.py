@@ -1,7 +1,6 @@
 from src.parsing import parse_telegram_data
 from src.llm_processing import generate
 from src.google_sheets import upload_dataframe_to_sheets
-from src.google_sheets import upload_csv_to_sheets
 from src.google_sheets import get_sheet_as_dataframe
 from src.logger_config import setup_logging, get_logger
 import pandas as pd
@@ -18,7 +17,7 @@ def main():
     load_dotenv()
     SHEET_URL = os.getenv('SHEET_URL')
 
-    logger.info("Start main.py")
+    logger.info("start main.py")
 
     # название недели
     now = datetime.now()
@@ -40,7 +39,7 @@ def main():
     ekb_tz = ZoneInfo("Asia/Yekaterinburg")
 
     if df_channels.empty or df_prompt.empty:
-        logger.error("ОШИБКА: Не удалось загрузить Каналы или Промпт. Завершение.")
+        logger.error("ОШИБКА: Не удалось загрузить Каналы или Промпт.")
         return
 
     date_start = None

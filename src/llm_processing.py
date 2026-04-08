@@ -42,14 +42,20 @@ class LLM_client:
         try:
             response = litellm.completion(**params)
         except Exception as e:
-            logger.error(f"Exception during completion: {e}", exc_info=True)
+            logger.error(f"LLM request failed: (model={self.model}, url={self.base_url}): {e}", exc_info=True)
             raise
-        if len(response['choices'][0]['message']['content']) > 0:
-            content = response['choices'][0]['message']['content'].strip()
-            data = json.loads(content.strip())
-        if column is None: return data
-        else: return data.get(column)
-
+        try:
+            if len(response['choices'][0]['message']['content']) > 0:
+                content = response['choices'][0]['message']['content'].strip()
+                data = json.loads(content.strip())
+            if column is None: return data
+            else: return data.get(column)
+        except json.JSONDecodeError as e:
+            logger.error(f"Invalid JSON in LLM response: {e}. Content: {content[:200]}", exc_info=True)
+        except KeyError as e:
+            logger.warning(f"Column '{column}' not found in response data. Available keys: {list(data.keys())}")
+        except Exception as e:
+            logger.error(f"Unexpected error while parsing response: {e}", exc_info=True)
 
     def process_dataframe(self, df: pd.DataFrame, columns: list, system_prompt: str, name: str='New_col', list_name: str=None):
         def make_prompt(row):
@@ -59,6 +65,11 @@ class LLM_client:
         tqdm.pandas(desc="Обработка")
         data = df.progress_apply(lambda row: self.call(user_prompt=make_prompt(row), system_prompt=system_prompt, column=list_name), axis=1)
         data.name = name
+        original_len = len(data)
+        data = data.dropna()
+        dropped = original_len - len(data)
+        if dropped > 0:
+            logger.warning(f"Dropped {dropped} rows due to None results ({(dropped/original_len)*100:.1f}%)")
         return pd.concat([df, data], axis=1)
 
 def get_combined_text_from_urls(sources_list: list):
@@ -87,6 +98,7 @@ def generate(df, processing_prompt, filter_prompt):
     BASE_URL = os.getenv('BASE_URL')
 
     llm = LLM_client(MODEL, API_KEY, BASE_URL, default_params={"extra_body": {"reasoning_effort": "high"}}, limit=15)
+    logger.info(f"LLM client initialized: model={MODEL}")
 
     df = llm.process_dataframe(df, ['text'], system_prompt=processing_prompt, name='llm_result', list_name='posts')
     df = df.explode('llm_result', ignore_index=True)
@@ -94,7 +106,6 @@ def generate(df, processing_prompt, filter_prompt):
 
     norm = json_normalize(df['llm_result'])
     df = pd.concat([df.drop(columns=['llm_result']), norm], axis=1)
-    df.to_csv(output_filename, index=False, encoding='utf-8')
 
     df = parse_source(df, 'sources', name='sources_text', limit=49000)
 
